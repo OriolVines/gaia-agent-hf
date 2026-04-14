@@ -1,8 +1,27 @@
+from dotenv import load_dotenv
 import os
+load_dotenv()  # Load environment variables from .env file if it exists
+
 import gradio as gr
 import requests
 import inspect
 import pandas as pd
+from typing import TypedDict, Annotated, List
+import os
+import random
+from huggingface_hub import list_models
+from typing import TypedDict, Annotated
+from langgraph.graph.message import add_messages
+from langchain_core.tools import Tool
+from langchain_core.messages import AnyMessage, HumanMessage, AIMessage, SystemMessage
+from langgraph.prebuilt import ToolNode
+from langgraph.graph import START, StateGraph
+from langgraph.prebuilt import tools_condition
+from langchain_huggingface import HuggingFaceEndpoint, ChatHuggingFace
+# from retriever import guest_info_tool
+from langchain_openai import ChatOpenAI
+from langchain_community.tools import DuckDuckGoSearchRun
+from langchain_core.prompts import ChatPromptTemplate
 
 # (Keep Constants as is)
 # --- Constants ---
@@ -10,6 +29,53 @@ DEFAULT_API_URL = "https://agents-course-unit4-scoring.hf.space"
 
 # --- Basic Agent Definition ---
 # ----- THIS IS WERE YOU CAN BUILD WHAT YOU WANT ------
+
+chat = ChatOpenAI(
+    model="gpt-4o-mini",
+    api_key=os.getenv("OPENAI_API_KEY"),
+    temperature=0.7,
+)
+tools = [DuckDuckGoSearchRun()]
+system_prompt = """
+You are a general AI assistant. I will ask you a question. 
+Report your thoughts, and finish your answer with the following template: FINAL ANSWER: [YOUR FINAL ANSWER]. 
+YOUR FINAL ANSWER should be a number OR as few words as possible OR a comma separated list of numbers and/or strings. 
+If you are asked for a number, don't use comma to write your number neither use units such as $ or percent sign unless specified otherwise. 
+If you are asked for a string, don't use articles, neither abbreviations (e.g. for cities), and write the digits in plain text unless specified otherwise. 
+If you are asked for a comma separated list, apply the above rules depending of whether the element to be put in the list is a number or a string.
+"""
+prompt_template = ChatPromptTemplate.from_messages([
+    ("system", system_prompt),
+    ("placeholder", "{messages}"),
+])
+
+chat_with_tools = chat.bind_tools(tools)
+
+class State(TypedDict):
+    messages: Annotated[list[AnyMessage], add_messages]
+
+def assistant(state: State):
+    system_msg = SystemMessage(content=system_prompt)
+    messages = [system_msg] + state["messages"]
+    response = chat_with_tools.invoke(messages)
+    
+    return {
+        "messages": [response]
+    }
+
+## Graph
+builder = StateGraph(State)
+
+builder.add_node('assistant', assistant)
+builder.add_node('tools', ToolNode(tools))
+
+builder.add_edge(START, 'assistant')
+builder.add_conditional_edges(
+    'assistant',
+    tools_condition
+)
+builder.add_edge('tools', 'assistant')
+
 class BasicAgent:
     def __init__(self):
         print("BasicAgent initialized.")
@@ -38,9 +104,9 @@ def run_and_submit_all( profile: gr.OAuthProfile | None):
     questions_url = f"{api_url}/questions"
     submit_url = f"{api_url}/submit"
 
-    # 1. Instantiate Agent ( modify this part to create your agent)
+    # 1. Instantiate Agent (modify this part to create your agent)
     try:
-        agent = BasicAgent()
+        agent = builder.compile()
     except Exception as e:
         print(f"Error instantiating agent: {e}")
         return f"Error initializing agent: {e}", None
@@ -80,7 +146,12 @@ def run_and_submit_all( profile: gr.OAuthProfile | None):
             print(f"Skipping item with missing task_id or question: {item}")
             continue
         try:
-            submitted_answer = agent(question_text)
+            messages = [HumanMessage(content=question_text)]
+            result = agent.invoke({'messages': messages})
+            if result['messages']:
+                submitted_answer = result['messages'][-1].content
+            else:
+                submitted_answer = "Agent did not return any messages."
             answers_payload.append({"task_id": task_id, "submitted_answer": submitted_answer})
             results_log.append({"Task ID": task_id, "Question": question_text, "Submitted Answer": submitted_answer})
         except Exception as e:
