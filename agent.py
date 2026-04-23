@@ -9,6 +9,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.graph import START, StateGraph, MessagesState
 from langgraph.prebuilt import tools_condition
 from langchain_openai import ChatOpenAI
+from tools import get_tools
 
 # --- Constants ---
 DEFAULT_API_URL = "https://agents-course-unit4-scoring.hf.space"
@@ -18,13 +19,14 @@ with open("system_prompt.txt", "r", encoding="utf-8") as f:
 
 sys_msg = SystemMessage(content=system_prompt)
 
-def build_graph():
-    # --- Basic Agent Definition ---
-    chat = ChatOpenAI(
+chat = ChatOpenAI(
         model="gpt-4",
         api_key=os.getenv("OPENAI_API_KEY"),
         temperature=0.3,
     )
+
+def build_graph():
+    # --- Basic Agent Definition ---
     tools = get_tools()
     chat_with_tools = chat.bind_tools(tools)
 

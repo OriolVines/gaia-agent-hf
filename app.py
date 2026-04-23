@@ -20,10 +20,13 @@ class BasicAgent:
     def __init__(self):
         print("BasicAgent initialized.")
         self.agent = agent.build_graph()
-    def __call__(self, question: str) -> str:
+    def __call__(self, question: str, file_bytes: bytes = b'', content_type: str = '') -> str:
         print(f"Agent received question (first 50 chars): {question[:50]}...")
+        attachment_text = extract_text_from_attachment(file_bytes, content_type)
+        if attachment_text:
+            question += f"\n\n[Attachment Content Type]:\n{content_type}\n\n[Attachment Text]:\n{attachment_text}"
         messages = [HumanMessage(content=question)]
-        result = self.agent.invoke({'messages': messages}, {"recursion_limit": 5})
+        result = self.agent.invoke({'messages': messages}, {"recursion_limit": 10}) # TODO: Adjust recursion limit
         if result['messages']:
                 response_content = result['messages'][-1].content
                 if "FINAL ANSWER:" in response_content:
@@ -90,11 +93,12 @@ def run_and_submit_all( profile: gr.OAuthProfile | None):
     for item in questions_data:
         task_id = item.get("task_id")
         question_text = item.get("question")
+        file_bytes, content_type = fetch_task_attachment(api_url, task_id)
         if not task_id or question_text is None:
             print(f"Skipping item with missing task_id or question: {item}")
             continue
         try:
-            submitted_answer = agent(question_text)
+            submitted_answer = agent(question_text, file_bytes, content_type)
             if not submitted_answer:
                 submitted_answer = "Agent did not return any messages."
             answers_payload.append({"task_id": task_id, "submitted_answer": submitted_answer})
@@ -186,6 +190,22 @@ with gr.Blocks() as demo:
         fn=run_and_submit_all,
         outputs=[status_output, results_table]
     )
+
+def fetch_task_attachment(api_url: str, task_id: str) -> tuple[bytes, str]:
+    """
+    Returns (file_bytes, content_type) or (b'', '') if no attachment found.
+    Follows any redirect the endpoint issues.
+    """
+    url = f"{api_url}/files/{task_id}"
+    try:
+        r = requests.get(url, timeout=15, allow_redirects=True)
+    except requests.RequestException as e:
+        print(f"[DEBUG] GET {url} failed → {e}")
+        return b"", ""
+    if r.status_code != 200:
+        print(f"[DEBUG] GET {url} → {r.status_code}")
+        return b"", ""
+    return r.content, r.headers.get("content-type", "").lower()
 
 if __name__ == "__main__":
     print("\n" + "-"*30 + " App Starting " + "-"*30)

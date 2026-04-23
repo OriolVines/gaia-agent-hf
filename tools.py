@@ -13,8 +13,31 @@ from langchain_community.document_loaders import (
 from langchain_core.tools import Tool, tool
 from langchain_community.tools.youtube.search import YouTubeSearchTool
 from langchain_experimental.tools import PythonREPLTool
-from langchain_community.utilities import WikipediaAPIWrapper, ArxivAPIWrapper
+from langchain_core.messages import HumanMessage
+from base64 import b64encode
 import requests
+from agent import chat
+
+import ast
+import json
+import operator
+import re
+import subprocess
+from base64 import b64encode
+from functools import lru_cache
+from io import BytesIO
+from tempfile import NamedTemporaryFile
+
+import numpy as np
+import pandas as pd
+from langchain_community.document_loaders import WikipediaLoader
+from langchain_community.tools.tavily_search import TavilySearchResults
+from langchain_community.utilities import DuckDuckGoSearchAPIWrapper
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
+
+from helpers import get_prompt, print_debug_trace
 
 @tool
 def wiki_search(query: str) -> str:
@@ -102,12 +125,52 @@ def arxiv_search(query: str) -> str:
 
 # --- CODE INTERPRETER TOOLS ---
 
+@tool
+def run_py(code: str) -> str:
+    """Execute Python code in a sandboxed subprocess and return last stdout line."""
+    try:
+        with NamedTemporaryFile(delete=False, suffix=".py", mode="w") as f:
+            f.write(code)
+            path = f.name
+        proc = subprocess.run(
+            ["python", path], capture_output=True, text=True, timeout=45
+        )
+        out = proc.stdout.strip().splitlines()
+        return out[-1] if out else ""
+    except Exception as exc:
+        print(f"[run_py] {exc}")
+        return f"py_error:{exc}"
+
 # --- MATHEMATICAL TOOLS ---
 
 # --- DOCUMENT PROCESSING TOOLS ---
 
 # --- IMAGE PROCESSING TOOLS ---
 
+@tool
+def vision_task(img_bytes: bytes, question: str) -> str:
+    """
+    Pass the user's question AND the referenced image to a multimodal LLM and
+    return its first line of text as the answer.  No domain assumptions made.
+    """
+    try:
+        b64 = b64encode(img_bytes).decode()
+        messages = [
+            HumanMessage(
+                content=[
+                    {"type": "text", "text": question.strip()},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{b64}"},
+                    },
+                ]
+            ),
+        ]
+        reply = chat.invoke(messages).content.strip()
+        return reply
+    except Exception as exc:
+        print(f"[vision] {exc}")
+        return f"img_error:{exc}"
 
 
 def get_tools() -> List[Tool]:
